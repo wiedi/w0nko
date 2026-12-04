@@ -253,7 +253,6 @@ IOResult ssl_sendv(struct Socket *socket, struct MsgQ* buf,
       {   
           int errorValue;
           Debug((DEBUG_ERROR, "SSL_write returned SSL_ERROR_SSL, errno %d, retval %d, res %d, ssl error code %d", errno, retval, res, ssl_err));
-          ERR_load_crypto_strings();
           while((errorValue = ERR_get_error())) {
             Debug((DEBUG_ERROR, "  Error Queue: %d -- %s", errorValue, ERR_error_string(errorValue, NULL)));
           }
@@ -338,12 +337,6 @@ int ssl_count(void)
   return ssl_inuse;
 }   
 
-static RSA *tmp_rsa_cb(SSL *s, int export, int keylen)
-{
-  Debug((DEBUG_DEBUG, "Generating %d bit temporary RSA key", keylen));
-  return RSA_generate_key(keylen, RSA_F4, NULL, NULL);
-} 
-
 static void info_callback(const SSL *s, int where, int ret)
 {
   if (where & SSL_CB_LOOP)
@@ -377,58 +370,31 @@ static void sslfail(char *txt)
 void ssl_init(void)
 {
   char pemfile[1024];
-  static int global_init_done = 0;
-
-  if (!global_init_done) {
-    SSLeay_add_ssl_algorithms();
-    SSL_load_error_strings();
-    global_init_done = 1;
-  }
-
-  Debug((DEBUG_NOTICE, "SSL: read %d bytes of randomness", RAND_load_file("/dev/urandom", 4096)));
 
   if (ctx)
     SSL_CTX_free(ctx);
 
-  ctx = SSL_CTX_new(SSLv23_server_method());
-  SSL_CTX_set_options(ctx, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3);   /* always disable SSLv2 and SSLv3 */
-  SSL_CTX_set_options(ctx, SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1); /* always disable TLS1 and TLS1.1 */
+  ctx = SSL_CTX_new(TLS_server_method());
+  if (!ctx)
+    sslfail("SSL_CTX_new");
 
-  /* The server should provide the preferred HIGH ciphers */
-  SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
-  SSL_CTX_set_cipher_list(ctx, "HIGH !aNULL");
+  /* we want at least TLS 1.3 */
+  if (!SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION))
+    sslfail("SSL_CTX_set_min_proto_version");
 
-  SSL_CTX_set_tmp_rsa_callback(ctx, tmp_rsa_cb);
-  SSL_CTX_need_tmp_RSA(ctx);
   SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
   SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_BOTH);
   SSL_CTX_set_timeout(ctx, 300); /* XXX */
   SSL_CTX_set_info_callback(ctx, info_callback);
 
-  /* If possible use ECDH auto from OpenSSL */
-#if defined(SSL_CTX_set_ecdh_auto)
-  SSL_CTX_set_ecdh_auto(ctx, 1);
-#else
-  EC_KEY *key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-  if(key == NULL) {
-    sslfail("EC_KEY_new_by_curve_name");
-    exit(2);
-  }
-  if(!SSL_CTX_set_tmp_ecdh(ctx, key)) {
-    sslfail("SSL_CTX_set_tmp_ecdh");
-    exit(2);
-  }
-  EC_KEY_free(key);
-#endif
-
   ircd_snprintf(0, pemfile, sizeof(pemfile), "%s/ircd.pem", DPATH);
   Debug((DEBUG_DEBUG, "SSL: using pem file: %s", pemfile));
-  if (!SSL_CTX_use_certificate_file(ctx, pemfile, SSL_FILETYPE_PEM))
-    sslfail("SSL_CTX_use_certificate_file");
-  if (!SSL_CTX_use_RSAPrivateKey_file(ctx, pemfile, SSL_FILETYPE_PEM))
-    sslfail("SSL_CTX_use_RSAPrivateKey_file");
   if (!SSL_CTX_use_certificate_chain_file(ctx, pemfile))
     sslfail("SSL_CTX_use_certificate_chain_file");
+  if (!SSL_CTX_use_PrivateKey_file(ctx, pemfile, SSL_FILETYPE_PEM))
+    sslfail("SSL_CTX_use_PrivateKey_file");
+  if (!SSL_CTX_check_private_key(ctx))
+    sslfail("SSL_CTX_check_private_key");
 
   Debug((DEBUG_DEBUG, "SSL: init ok"));
 }
@@ -437,17 +403,20 @@ char *ssl_get_cipher(SSL *ssl)
 {
   static char buf[400];
   int bits;
-  SSL_CIPHER *c;
+  const SSL_CIPHER *c;
+  const char *group_name;
 
-  buf[0] = '\0';
-  strcpy(buf, SSL_get_version(ssl));
-  strcat(buf, "-");
-  strcat(buf, SSL_get_cipher(ssl));
   c = SSL_get_current_cipher(ssl);
   SSL_CIPHER_get_bits(c, &bits);
-  strcat(buf, "-");
-  strcat(buf, (char *)my_itoa(bits));
-  strcat(buf, "bits");
+  group_name = SSL_get0_group_name(ssl);
+
+  ircd_snprintf(0, buf, sizeof(buf), "%s-%s-%dbits%s%s",
+                SSL_get_version(ssl),
+                SSL_get_cipher(ssl),
+                bits,
+                group_name ? "-" : "",
+                group_name ? group_name : "");
+
   return (buf);
 }
 
