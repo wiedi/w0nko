@@ -103,6 +103,7 @@ const char* const TOS_ERROR_MSG	      = "error setting TOS for %s: %s";
 
 static void client_sock_callback(struct Event* ev);
 static void client_timer_callback(struct Event* ev);
+static int read_packet(struct Client *cptr, int socket_ready);
 
 #ifdef USE_SSL
 /* Helper routines */
@@ -584,6 +585,12 @@ void add_connection(struct Listener* listener, int fd) {
   Count_newunknown(UserStats);
   /* if we've made it this far we can put the client on the auth query pile */
   start_auth(new_client);
+
+#ifdef USE_SSL
+  if (ssl && SSL_pending((SSL *)ssl) > 0) {
+    read_packet(new_client, 1);
+  }
+#endif /* USE_SSL */
 }
 
 /** Determines whether to tell the events engine we're interested in

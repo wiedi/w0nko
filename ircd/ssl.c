@@ -52,6 +52,7 @@ struct ssl_data {
   struct Socket socket;
   struct Listener *listener;
   int fd;
+  int accepted;
 };
 
 static void abort_ssl(struct ssl_data *data)
@@ -59,30 +60,42 @@ static void abort_ssl(struct ssl_data *data)
   Debug((DEBUG_DEBUG, "SSL: aborted"));
   SSL_free(data->socket.ssl);
   --ssl_inuse;
-  close(data->fd);
   socket_del(&data->socket);
 }
  
 static void accept_ssl(struct ssl_data *data)
 {
+  int res;
   const char* const error_ssl = "ERROR :SSL connection error\r\n";
 
-  if (SSL_accept(data->socket.ssl) <= 0) {
-    unsigned long err = ERR_get_error();
+  res = SSL_accept(data->socket.ssl);
+  if (res <= 0) {
+    int ssl_err = SSL_get_error(data->socket.ssl, res);
+    unsigned long err;
     char string[120];
 
-    if (err) {
-      ERR_error_string(err, string);
-      Debug((DEBUG_ERROR, "SSL_accept: %s", string));
+    switch (ssl_err) {
+    case SSL_ERROR_WANT_READ:
+      socket_events(&data->socket, SOCK_ACTION_SET | SOCK_EVENT_READABLE);
+      return;
+    case SSL_ERROR_WANT_WRITE:
+      socket_events(&data->socket, SOCK_ACTION_SET | SOCK_EVENT_WRITABLE);
+      return;
+    default:
+      err = ERR_get_error();
+      if (err) {
+        ERR_error_string(err, string);
+        Debug((DEBUG_ERROR, "SSL_accept: %s", string));
+      }
 
       write(data->fd, error_ssl, strlen(error_ssl));
 
       abort_ssl(data);
+      return;
     }
-    return;   
   }
   if (SSL_is_init_finished(data->socket.ssl)) {
-    add_connection(data->listener, data->fd, data->socket.ssl);
+    data->accepted = 1;
     socket_del(&data->socket);
   }
 }
@@ -99,6 +112,11 @@ static void ssl_sock_callback(struct Event* ev)
   
   switch (ev_type(ev)) {
   case ET_DESTROY:
+    if (data->accepted) {
+      add_connection(data->listener, data->fd, data->socket.ssl);
+    } else {
+      close(data->fd);
+    }
     --data->listener->ref_count;
     MyFree(data);   
     return;
@@ -130,6 +148,7 @@ void ssl_add_connection(struct Listener *listener, int fd)
   data = (struct ssl_data *) MyMalloc(sizeof(struct ssl_data));
   data->listener = listener;
   data->fd = fd;
+  data->accepted = 0;
   if (!socket_add(&data->socket, ssl_sock_callback, (void *) data, SS_CONNECTED, SOCK_EVENT_READABLE, fd)) {
     close(fd);
     return;
