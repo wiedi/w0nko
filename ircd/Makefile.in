@@ -42,6 +42,7 @@ GREP = grep
 LEX = @LEX@
 YACC = @YACC@
 ENGINE_C = @ENGINE_C@
+SSL_C = @SSL_C@
 @SET_MAKE@
 
 BINDIR = @bindir@
@@ -58,7 +59,7 @@ CC = @CC@
 CFLAGS = @CFLAGS@
 CPPFLAGS = -I. -I.. -I${top_srcdir}/include @CPPFLAGS@
 LDFLAGS = @LDFLAGS@
-LIBS = @LIBS@ -lssl -lcrypto -lfl
+LIBS = @LIBS@
 #### End of system configuration section. ####
 PURIFY =
 RINGLOG_O =
@@ -209,14 +210,13 @@ IRCD_SRC = \
 	s_stats.c \
 	s_user.c \
 	send.c \
-    ssl.c \
 	uping.c \
 	userload.c \
 	whocmds.c \
 	whowas.c \
 	y.tab.c
 
-SRC = ${IRCD_SRC} ${ENGINE_C} ${CRYPTO_SRC}
+SRC = ${IRCD_SRC} ${ENGINE_C} ${CRYPTO_SRC} ${SSL_C}
 
 OBJS = ${SRC:%.c=%.o}
 
