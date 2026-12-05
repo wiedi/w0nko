@@ -904,13 +904,13 @@ static void client_sock_callback(struct Event* ev)
 
   switch (ev_type(ev)) {
   case ET_DESTROY:
+#ifdef USE_SSL
+    ssl_free(ev_socket(ev));
+#endif /* USE_SSL */
     con_freeflag(con) &= ~FREEFLAG_SOCKET;
 
     if (!con_freeflag(con) && !cptr)
       free_connection(con);
-#ifdef USE_SSL
-    ssl_free(ev_socket(ev));
-#endif /* USE_SSL */
     break;
 
   case ET_CONNECT: /* socket connection completed */

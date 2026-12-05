@@ -117,7 +117,7 @@ static void ssl_sock_callback(struct Event* ev)
     } else {
       close(data->fd);
     }
-    --data->listener->ref_count;
+    release_listener(data->listener);
     MyFree(data);   
     return;
   case ET_ERROR:
@@ -150,17 +150,18 @@ void ssl_add_connection(struct Listener *listener, int fd)
   data->fd = fd;
   data->accepted = 0;
   if (!socket_add(&data->socket, ssl_sock_callback, (void *) data, SS_CONNECTED, SOCK_EVENT_READABLE, fd)) {
+    MyFree(data);
     close(fd);
     return;
   }
+  ++listener->ref_count;
   if (!(data->socket.ssl = SSL_new(ctx))) {
     Debug((DEBUG_DEBUG, "SSL_new failed"));
-    close(fd);
+    socket_del(&data->socket);
     return;
   }
   SSL_set_fd(data->socket.ssl, fd);
   ++ssl_inuse;
-  ++listener->ref_count;
 }
 
 /*
@@ -320,6 +321,7 @@ int ssl_murder(void *ssl, int fd, const char *buf)
   } 
   SSL_write((SSL *) ssl, buf, strlen(buf));
   SSL_free((SSL *) ssl);
+  --ssl_inuse;
   close(fd);
   return 0;
 }
@@ -329,6 +331,7 @@ void ssl_free(struct Socket *socket)
   if (!socket->ssl)
     return;
   SSL_free(socket->ssl);
+  socket->ssl = NULL;
   --ssl_inuse;
 }
   
