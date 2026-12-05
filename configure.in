@@ -104,7 +104,7 @@ int getpeername (int $arg2 *, $t *);],[$t len;
 #include<sys/socket.h>])
 
 dnl Checks for library functions.
-AC_CHECK_FUNCS([kqueue setrlimit getrusage times])
+AC_CHECK_FUNCS([kqueue setrlimit getrusage times arc4random])
 
 dnl Do we have restarting syscalls ?
 AC_SYS_RESTARTABLE_SYSCALLS

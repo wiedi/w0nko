@@ -24,10 +24,15 @@
 #include "random.h"
 #include "client.h"
 #include "ircd_log.h"
+#ifndef HAVE_ARC4RANDOM
 #include "ircd_md5.h"
+#endif
 #include "ircd_reply.h"
 #include "send.h"
 
+#ifdef HAVE_ARC4RANDOM
+#include <stdlib.h>
+#else
 #include <string.h>
 #include <sys/time.h>
 
@@ -53,6 +58,8 @@ random_add_entropy(const char *buf, unsigned int count)
   }
 }
 
+#endif /* HAVE_ARC4RANDOM */
+
 /** Seed the PRNG with a string.
  * @param[in] from Client setting the seed (may be NULL).
  * @param[in] fields Input arguments (fields[0] is used).
@@ -71,11 +78,14 @@ random_seed_set(struct Client* from, const char* const* fields, int count)
     }
   }
 
+#ifndef HAVE_ARC4RANDOM
   random_add_entropy(fields[0], strlen(fields[0]));
+#endif
   return 1;
 }
 
 /** Generate a pseudo-random number.
+ * If we have arc4random use that, otherwise:
  * This uses the #localkey structure plus current time as input to
  * MD5, feeding most of the MD5 output back to #localkey and using one
  * output words as the pseudo-random output.
@@ -83,6 +93,9 @@ random_seed_set(struct Client* from, const char* const* fields, int count)
  */
 unsigned int ircrandom(void)
 {
+#ifdef HAVE_ARC4RANDOM
+  return arc4random();
+#else
   struct timeval tv;
   char usec[3];
 
@@ -106,4 +119,5 @@ unsigned int ircrandom(void)
   /* Return the final word of hash, which should not provide any
    * useful insight into current pool contents. */
   return localkey.buf[3];
+#endif /* HAVE_ARC4RANDOM */
 }
